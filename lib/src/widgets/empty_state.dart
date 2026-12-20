@@ -2,9 +2,17 @@ import 'package:material_ui/material_ui.dart';
 
 /// The first screen: nothing picked yet, and the two ways to start.
 class EmptyState extends StatelessWidget {
-  const EmptyState({required this.onAddImages, this.onTakePhoto, super.key});
+  const EmptyState({
+    required this.onAddImages,
+    this.onAddVideo,
+    this.onTakePhoto,
+    super.key,
+  });
 
   final VoidCallback? onAddImages;
+
+  /// Turns video frames into pages. Hidden when not given.
+  final VoidCallback? onAddVideo;
 
   /// Null on desktop, where there is no camera to open.
   final VoidCallback? onTakePhoto;
@@ -44,7 +52,8 @@ class EmptyState extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 'Add photos and each one becomes its own PDF page, in the '
-                'order you choose. JPG, PNG, WebP, HEIC and more.',
+                'order you choose. JPG, PNG, WebP, HEIC and more. A video can '
+                'become pages too, one every few seconds.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurfaceVariant,
@@ -56,6 +65,14 @@ class EmptyState extends StatelessWidget {
                 icon: const Icon(Icons.add_photo_alternate_outlined),
                 label: const Text('Add photos'),
               ),
+              if (onAddVideo != null) ...<Widget>[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: onAddVideo,
+                  icon: const Icon(Icons.movie_outlined),
+                  label: const Text('Add video'),
+                ),
+              ],
               if (onTakePhoto != null) ...<Widget>[
                 const SizedBox(height: 10),
                 OutlinedButton.icon(

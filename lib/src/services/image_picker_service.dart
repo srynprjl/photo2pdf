@@ -251,6 +251,11 @@ class ImagePickerService {
     return _adoptPrepared(ready, name);
   }
 
+  /// Builds a list row from a picture that was prepared elsewhere, such as a
+  /// video frame. Ids still come from here, so keys stay unique.
+  SelectedImage fromPrepared(PreparedPhoto photo, String name) =>
+      _adoptPrepared(photo, name);
+
   SelectedImage _adoptPrepared(PreparedPhoto photo, String name) {
     return SelectedImage(
       id: _nextId++,

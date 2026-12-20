@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'converter_screen.dart';
+import 'pdf_edit_screen.dart';
 import 'pdf_to_images_screen.dart';
 
-/// The two directions: photos into a PDF, and a PDF back into photos.
+/// The three tools: photos into a PDF, a PDF back into photos, and a PDF
+/// edited page by page.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -23,6 +25,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // Only the visible tab may take desktop drops.
           ConverterScreen(active: _index == 0),
           const PdfToImagesScreen(),
+          const PdfEditScreen(),
         ],
       ),
       bottomNavigationBar: DecoratedBox(
@@ -46,6 +49,11 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icon(Icons.photo_library_outlined),
               selectedIcon: Icon(Icons.photo_library),
               label: 'To photos',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.edit_outlined),
+              selectedIcon: Icon(Icons.edit),
+              label: 'Edit PDF',
             ),
           ],
         ),

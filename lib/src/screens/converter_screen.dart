@@ -6,9 +6,13 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/background_job.dart';
 import '../core/build_flavor.dart';
 import '../core/pdf_builder.dart';
+import '../core/photo_preparation.dart';
 import '../core/platform_info.dart';
+import '../core/video_clip.dart';
+import '../core/video_timing.dart';
 import '../models/selected_image.dart';
 import '../services/draft_store.dart';
 import '../services/file_opener.dart';
@@ -18,6 +22,8 @@ import '../services/pdf_worker.dart';
 import '../services/save_location.dart';
 import '../services/settings_store.dart';
 import '../services/update_check.dart';
+import '../services/video_frames.dart';
+import '../services/video_picker.dart';
 import '../widgets/draft_banner.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/image_card.dart';
@@ -59,13 +65,22 @@ class _ConverterScreenState extends State<ConverterScreen> {
 
   bool get _loading => _loadingTotal > 0;
 
-  /// True while anything owns the photo list: a PDF build or a photo load.
-  bool get _locked => _busy || _loading;
+  /// True while a video dialog or frame job is in progress.
+  bool _videoFlow = false;
 
-  /// The line the loading bar shows, such as "Loading photo 2 of 5…".
+  /// Set by the Stop button while video frames are being made.
+  bool _cancelLoad = false;
+
+  /// True only while a job can stop between frames.
+  bool _loadingCancellable = false;
+
+  /// True while anything owns the photo list: a PDF build or a photo load.
+  bool get _locked => _busy || _loading || _videoFlow;
+
+  /// The line the loading bar shows, such as "Loading page 2 of 5…".
   String get _loadingLabel => _loadingTotal <= 0
       ? 'Loading photos…'
-      : 'Loading photo '
+      : 'Loading page '
             '${(_loadingDone + 1).clamp(1, _loadingTotal)} of '
             '$_loadingTotal…';
 
@@ -428,6 +443,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
               onRename: _renamePdf,
               onAddPhotos: _addImages,
               onTakePhoto: _canTakePhotos ? _takePhotos : null,
+              onAddVideo: _addVideos,
               loading: _loading,
               loadingLabel: _loading ? _loadingLabel : null,
               loadingFraction: _loading ? _loadingFraction : null,
@@ -482,6 +498,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
     final Widget area = _images.isEmpty
         ? EmptyState(
             onAddImages: _locked ? null : _addImages,
+            onAddVideo: _locked ? null : _addVideos,
             onTakePhoto: _canTakePhotos && !_locked ? _takePhotos : null,
           )
         : _buildPhotoList(context);
@@ -520,6 +537,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
             child: _LoadingBanner(
               label: _loadingLabel,
               fraction: _loadingFraction,
+              onCancel: _loadingCancellable ? _cancelVideoLoad : null,
             ),
           ),
         Expanded(child: area),
@@ -610,7 +628,171 @@ class _ConverterScreenState extends State<ConverterScreen> {
     setState(() {
       _loadingDone = 0;
       _loadingTotal = 0;
+      _loadingCancellable = false;
     });
+  }
+
+  /// Asks the frame job to stop after the frame it is on.
+  void _cancelVideoLoad() {
+    _cancelLoad = true;
+  }
+
+  /// Turns videos into pages: one page per chosen time.
+  Future<void> _addVideos() async {
+    if (_locked) return;
+    try {
+      final List<VideoClip> clips = await VideoPickerService.pick();
+      if (!mounted || clips.isEmpty) return;
+      await _loadVideos(clips);
+    } catch (error) {
+      _notify('Could not open the videos: $error', isError: true);
+    }
+  }
+
+  Future<void> _loadVideos(List<VideoClip> clips) async {
+    if (_videoFlow) return;
+    setState(() => _videoFlow = true);
+    try {
+      for (final VideoClip clip in clips) {
+        if (!mounted) return;
+        double? seconds;
+        try {
+          seconds = await VideoFrameService.duration(clip);
+        } on VideoToolMissing {
+          _notify(
+            'Videos need ffmpeg. Install ffmpeg, then try again.',
+            isError: true,
+          );
+          return;
+        } on VideoReadException catch (error) {
+          _notify(
+            'Could not read ${clip.label}: ${error.message}',
+            isError: true,
+          );
+          continue;
+        } catch (error) {
+          _notify('Could not read ${clip.label}: $error', isError: true);
+          continue;
+        }
+        if (!mounted) return;
+        if (seconds == null || seconds <= 0) {
+          _notify('Could not read the length of ${clip.label}.', isError: true);
+          continue;
+        }
+        final double length = seconds;
+
+        final _VideoChoice? choice = await showDialog<_VideoChoice>(
+          context: context,
+          builder: (BuildContext context) =>
+              _VideoOptionsDialog(name: clip.label, durationSeconds: length),
+        );
+        if (choice == null || !mounted) return;
+
+        final List<double> times = videoFrameTimes(
+          durationSeconds: length,
+          intervalSeconds: choice.intervalSeconds,
+          maxPages: choice.maxPages,
+        );
+        if (times.isEmpty) {
+          continue;
+        }
+
+        final ({List<Uint8List?> frames, bool cancelled}) result;
+        try {
+          result = await _extractFrames(clip, times, choice.width);
+        } on VideoToolMissing {
+          _notify(
+            'Videos need ffmpeg. Install ffmpeg, then try again.',
+            isError: true,
+          );
+          return;
+        } on VideoReadException catch (error) {
+          _notify(
+            'Could not read ${clip.label}: ${error.message}',
+            isError: true,
+          );
+          continue;
+        } catch (error) {
+          _notify('Could not read ${clip.label}: $error', isError: true);
+          continue;
+        }
+        if (!mounted) return;
+
+        final List<Uint8List> good = <Uint8List>[];
+        final List<String> names = <String>[];
+        for (int i = 0; i < result.frames.length; i++) {
+          final Uint8List? bytes = result.frames[i];
+          if (bytes == null || bytes.isEmpty) continue;
+          good.add(bytes);
+          names.add(videoFrameName(clip.name, times[i]));
+        }
+
+        if (good.isNotEmpty) {
+          final List<PreparedPhoto?> prepared = await runInBackground(
+            () => preparePhotoList(good),
+          );
+          if (!mounted) return;
+          final List<SelectedImage> pages = <SelectedImage>[];
+          for (int i = 0; i < prepared.length; i++) {
+            final PreparedPhoto? photo = prepared[i];
+            if (photo == null) continue;
+            pages.add(
+              ImagePickerService.instance.fromPrepared(photo, names[i]),
+            );
+          }
+          if (pages.isNotEmpty) {
+            setState(() => _images.addAll(pages));
+            _persist();
+            _notify(
+              'Added ${pages.length} '
+              'page${pages.length == 1 ? '' : 's'} from ${clip.label}',
+            );
+          }
+        }
+        if (result.frames.isEmpty && !result.cancelled) {
+          _notify('Could not read frames from ${clip.label}.', isError: true);
+        }
+        if (result.cancelled) return;
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _videoFlow = false);
+      }
+    }
+  }
+
+  Future<({List<Uint8List?> frames, bool cancelled})> _extractFrames(
+    VideoClip clip,
+    List<double> times,
+    int width,
+  ) async {
+    _cancelLoad = false;
+    if (mounted) {
+      setState(() {
+        _loadingDone = 0;
+        _loadingTotal = times.length;
+        _loadingCancellable = true;
+      });
+    }
+    try {
+      final List<Uint8List?> frames = await VideoFrameService.extract(
+        clip,
+        times,
+        width: width,
+        onProgress: _advanceLoading,
+        isCancelled: () => _cancelLoad,
+      );
+      return (frames: frames, cancelled: _cancelLoad);
+    } finally {
+      _cancelLoad = false;
+      if (mounted) {
+        setState(() {
+          _loadingDone = 0;
+          _loadingTotal = 0;
+          _loadingCancellable = false;
+        });
+      }
+    }
   }
 
   Future<void> _addImages() async {
@@ -669,17 +851,57 @@ class _ConverterScreenState extends State<ConverterScreen> {
   /// onto the page in a browser.
   Future<void> _addDropped(List<DropItem> files) async {
     if (_locked || files.isEmpty) return;
+    final List<DropItemFile> photos = <DropItemFile>[];
+    final List<DropItemFile> videos = <DropItemFile>[];
+    for (final DropItem item in files) {
+      if (item is DropItemFile && isVideoName(item.name)) {
+        videos.add(item);
+      } else if (item is DropItemFile) {
+        photos.add(item);
+      }
+    }
+
+    if (photos.isNotEmpty) {
+      try {
+        _ingest(
+          await ImagePickerService.instance.addDropped(
+            photos.cast<DropItem>(),
+            onProgress: _advanceLoading,
+          ),
+        );
+      } catch (error) {
+        _notify('Could not read the dropped files: $error', isError: true);
+      } finally {
+        _endLoading();
+      }
+    }
+
+    if (videos.isEmpty || !mounted) return;
     try {
-      _ingest(
-        await ImagePickerService.instance.addDropped(
-          files,
-          onProgress: _advanceLoading,
-        ),
-      );
+      final List<VideoClip> clips = <VideoClip>[];
+      for (final DropItemFile item in videos) {
+        if (!kIsWeb && item.path.isNotEmpty && !item.path.startsWith('blob:')) {
+          clips.add(
+            VideoClip(
+              name: item.name,
+              path: item.path,
+              mimeType: item.mimeType,
+            ),
+          );
+        } else {
+          clips.add(
+            VideoClip(
+              name: item.name.isEmpty ? 'video' : item.name,
+              bytes: await item.readAsBytes(),
+              mimeType: item.mimeType,
+            ),
+          );
+        }
+      }
+      if (!mounted || clips.isEmpty) return;
+      await _loadVideos(clips);
     } catch (error) {
-      _notify('Could not read the dropped files: $error', isError: true);
-    } finally {
-      _endLoading();
+      _notify('Could not read the dropped videos: $error', isError: true);
     }
   }
 
@@ -913,10 +1135,17 @@ class _ConverterScreenState extends State<ConverterScreen> {
 
 /// Shown above the photo list while picked photos are still being prepared.
 class _LoadingBanner extends StatelessWidget {
-  const _LoadingBanner({required this.label, required this.fraction});
+  const _LoadingBanner({
+    required this.label,
+    required this.fraction,
+    this.onCancel,
+  });
 
   final String label;
   final double? fraction;
+
+  /// Given only while the job can stop between frames.
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -950,6 +1179,8 @@ class _LoadingBanner extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (onCancel != null)
+                  TextButton(onPressed: onCancel, child: const Text('Stop')),
               ],
             ),
             const SizedBox(height: 10),
@@ -964,6 +1195,157 @@ class _LoadingBanner extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// What the video dialog asked for.
+class _VideoChoice {
+  const _VideoChoice({
+    required this.intervalSeconds,
+    required this.maxPages,
+    required this.width,
+  });
+
+  final double intervalSeconds;
+  final int maxPages;
+  final int width;
+}
+
+/// Chooses how a video becomes pages: how often a frame is taken, the most
+/// pages it may make, and how wide each page is.
+class _VideoOptionsDialog extends StatefulWidget {
+  const _VideoOptionsDialog({
+    required this.name,
+    required this.durationSeconds,
+  });
+
+  final String name;
+  final double durationSeconds;
+
+  @override
+  State<_VideoOptionsDialog> createState() => _VideoOptionsDialogState();
+}
+
+class _VideoOptionsDialogState extends State<_VideoOptionsDialog> {
+  double _interval = 1;
+  int _maxPages = 25;
+  int _width = 1280;
+
+  static const List<double> _intervals = <double>[0.5, 1, 2, 5, 10];
+  static const List<int> _pageChoices = <int>[10, 25, 50, 100];
+  static const List<int> _widths = <int>[640, 1280, 1920];
+
+  int get _pageCount => videoFrameTimes(
+    durationSeconds: widget.durationSeconds,
+    intervalSeconds: _interval,
+    maxPages: _maxPages,
+  ).length;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final int count = _pageCount;
+
+    return AlertDialog(
+      title: const Text('Video to pages'),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 360,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                '${widget.name} · ${videoTimeLabel(widget.durationSeconds)}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              Text('One page every', style: theme.textTheme.bodySmall),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final double value in _intervals)
+                    ChoiceChip(
+                      label: Text(
+                        value == value.roundToDouble()
+                            ? '${value.round()} s'
+                            : '$value s',
+                      ),
+                      selected: _interval == value,
+                      onSelected: (bool selected) {
+                        if (selected) setState(() => _interval = value);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text('Most pages', style: theme.textTheme.bodySmall),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final int value in _pageChoices)
+                    ChoiceChip(
+                      label: Text('$value'),
+                      selected: _maxPages == value,
+                      onSelected: (bool selected) {
+                        if (selected) setState(() => _maxPages = value);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text('Page width', style: theme.textTheme.bodySmall),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final int value in _widths)
+                    ChoiceChip(
+                      label: Text('$value px'),
+                      selected: _width == value,
+                      onSelected: (bool selected) {
+                        if (selected) setState(() => _width = value);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'About $count page${count == 1 ? '' : 's'}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            _VideoChoice(
+              intervalSeconds: _interval,
+              maxPages: _maxPages,
+              width: _width,
+            ),
+          ),
+          child: const Text('Add pages'),
+        ),
+      ],
     );
   }
 }

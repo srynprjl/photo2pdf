@@ -60,6 +60,14 @@ PreparedPhoto? readyPhotoBytes(Uint8List bytes) {
   );
 }
 
+/// Prepares a batch of pictures in one background job, so a run of video
+/// frames pays for one isolate instead of one each.
+List<PreparedPhoto?> preparePhotoList(List<Uint8List> items) {
+  return <PreparedPhoto?>[
+    for (final Uint8List item in items) preparePhotoBytes(item),
+  ];
+}
+
 /// The result of turning a photo a quarter turn, with its new measurements.
 typedef RotatedPhoto = ({
   Uint8List bytes,

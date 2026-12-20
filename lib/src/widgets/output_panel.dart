@@ -29,6 +29,7 @@ class OutputPanel extends StatefulWidget {
     required this.onRename,
     required this.onAddPhotos,
     this.onTakePhoto,
+    this.onAddVideo,
     this.busyNote,
     this.loading = false,
     this.loadingLabel,
@@ -70,6 +71,9 @@ class OutputPanel extends StatefulWidget {
 
   /// Only given on a phone, where the camera can actually be started.
   final VoidCallback? onTakePhoto;
+
+  /// Turns video frames into pages. Hidden when not given.
+  final VoidCallback? onAddVideo;
 
   /// A line shown while the PDF is being built, for a platform where the build
   /// ties up the window it runs in.
@@ -134,6 +138,7 @@ class _OutputPanelState extends State<OutputPanel> {
     final VoidCallback onRename = widget.onRename;
     final VoidCallback onAddPhotos = widget.onAddPhotos;
     final VoidCallback? onTakePhoto = widget.onTakePhoto;
+    final VoidCallback? onAddVideo = widget.onAddVideo;
     final String? busyNote = widget.busyNote;
     // With a page cut to the photo, the margin and orientation do nothing.
     final bool fixedPage = settings.pageSize != PageSizeMode.fitImage;
@@ -563,6 +568,14 @@ class _OutputPanelState extends State<OutputPanel> {
                 ),
               ],
             ),
+          if (onAddVideo != null) ...<Widget>[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: busy ? null : onAddVideo,
+              icon: const Icon(Icons.movie_outlined),
+              label: const Text('Add video'),
+            ),
+          ],
         ],
       ),
     );
