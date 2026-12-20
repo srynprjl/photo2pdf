@@ -52,6 +52,28 @@ class _ConverterScreenState extends State<ConverterScreen> {
   SaveLocation _saveLocation = const SaveLocation();
   bool _busy = false;
 
+  /// How many picked photos are still being prepared for the list, and how
+  /// far the job has got. A total of zero means nothing is loading.
+  int _loadingDone = 0;
+  int _loadingTotal = 0;
+
+  bool get _loading => _loadingTotal > 0;
+
+  /// True while anything owns the photo list: a PDF build or a photo load.
+  bool get _locked => _busy || _loading;
+
+  /// The line the loading bar shows, such as "Loading photo 2 of 5…".
+  String get _loadingLabel => _loadingTotal <= 0
+      ? 'Loading photos…'
+      : 'Loading photo '
+            '${(_loadingDone + 1).clamp(1, _loadingTotal)} of '
+            '$_loadingTotal…';
+
+  /// 0..1 for the loading bar; `null` when there is nothing to divide by.
+  double? get _loadingFraction => _loadingTotal <= 0
+      ? null
+      : (_loadingDone / _loadingTotal).clamp(0.0, 1.0).toDouble();
+
   /// Set while a PDF is being built, so the panel can count pages.
   PdfProgress? _progress;
 
@@ -272,7 +294,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
   /// Asks for the name of the next PDF. The name is kept for the rest of the
   /// visit, so it only has to be typed once.
   Future<void> _renamePdf() async {
-    if (_busy) return;
+    if (_locked) return;
     final String current = _currentFileName();
     _nameController.text = current.toLowerCase().endsWith('.pdf')
         ? current.substring(0, current.length - 4)
@@ -330,13 +352,9 @@ class _ConverterScreenState extends State<ConverterScreen> {
         const SingleActivator(LogicalKeyboardKey.keyO, meta: true): _addImages,
         const SingleActivator(LogicalKeyboardKey.enter, control: true):
             _createPdf,
-        const SingleActivator(LogicalKeyboardKey.enter, meta: true):
-            _createPdf,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _createPdf,
       },
-      child: Focus(
-        autofocus: true,
-        child: _buildScaffold(context),
-      ),
+      child: Focus(autofocus: true, child: _buildScaffold(context)),
     );
 
     if (!_canDropFiles) {
@@ -344,9 +362,9 @@ class _ConverterScreenState extends State<ConverterScreen> {
     }
 
     return DropTarget(
-      enable: widget.active && !_busy && !_settingsOpen,
+      enable: widget.active && !_locked && !_settingsOpen,
       onDragEntered: (DropEventDetails details) {
-        if (!_busy) {
+        if (!_locked) {
           setState(() => _dragging = true);
         }
       },
@@ -373,18 +391,18 @@ class _ConverterScreenState extends State<ConverterScreen> {
           if (_canTakePhotos)
             IconButton(
               tooltip: 'Take a photo',
-              onPressed: _busy ? null : _takePhotos,
+              onPressed: _locked ? null : _takePhotos,
               icon: const Icon(Icons.photo_camera_outlined),
             ),
           if (_images.isNotEmpty)
             IconButton(
               tooltip: 'Clear all photos',
-              onPressed: _busy ? null : _clearAll,
+              onPressed: _locked ? null : _clearAll,
               icon: const Icon(Icons.delete_sweep_outlined),
             ),
           IconButton(
             tooltip: 'Settings',
-            onPressed: _busy ? null : _openSettings,
+            onPressed: _locked ? null : _openSettings,
             icon: const Icon(Icons.settings_outlined),
           ),
           const SizedBox(width: 8),
@@ -410,6 +428,9 @@ class _ConverterScreenState extends State<ConverterScreen> {
               onRename: _renamePdf,
               onAddPhotos: _addImages,
               onTakePhoto: _canTakePhotos ? _takePhotos : null,
+              loading: _loading,
+              loadingLabel: _loading ? _loadingLabel : null,
+              loadingFraction: _loading ? _loadingFraction : null,
               // A browser has no isolates, so the build ties up this tab; say so
               // rather than letting the window look hung.
               busyNote: kIsWeb
@@ -460,14 +481,15 @@ class _ConverterScreenState extends State<ConverterScreen> {
   Widget _buildImageArea(BuildContext context) {
     final Widget area = _images.isEmpty
         ? EmptyState(
-            onAddImages: _busy ? null : _addImages,
-            onTakePhoto: _canTakePhotos ? _takePhotos : null,
+            onAddImages: _locked ? null : _addImages,
+            onTakePhoto: _canTakePhotos && !_locked ? _takePhotos : null,
           )
         : _buildPhotoList(context);
 
     final AppRelease? release = _release;
     final List<SelectedImage>? draft = _draft;
-    if (release == null && draft == null) {
+    final bool loading = _loading;
+    if (release == null && draft == null && !loading) {
       return area;
     }
 
@@ -490,6 +512,14 @@ class _ConverterScreenState extends State<ConverterScreen> {
               photos: draft,
               onContinue: _continueDraft,
               onDiscard: _discardDraft,
+            ),
+          ),
+        if (loading)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+            child: _LoadingBanner(
+              label: _loadingLabel,
+              fraction: _loadingFraction,
             ),
           ),
         Expanded(child: area),
@@ -532,7 +562,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
               ),
               const SizedBox(width: 8),
               TextButton.icon(
-                onPressed: _busy ? null : _clearAll,
+                onPressed: _locked ? null : _clearAll,
                 icon: const Icon(Icons.clear_all, size: 18),
                 label: const Text('Clear all'),
               ),
@@ -555,8 +585,8 @@ class _ConverterScreenState extends State<ConverterScreen> {
                 key: ValueKey<int>(image.id),
                 image: image,
                 position: index + 1,
-                onRemove: _busy ? null : () => _remove(image.id),
-                onRotate: _busy ? null : () => _rotate(image),
+                onRemove: _locked ? null : () => _remove(image.id),
+                onRotate: _locked ? null : () => _rotate(image),
               );
             },
           ),
@@ -565,23 +595,52 @@ class _ConverterScreenState extends State<ConverterScreen> {
     );
   }
 
+  /// Moves the loading bar as each picked photo is prepared. The first call
+  /// starts it; the rest move it along.
+  void _advanceLoading(int done, int total) {
+    if (!mounted || total <= 0) return;
+    setState(() {
+      _loadingDone = done;
+      _loadingTotal = total;
+    });
+  }
+
+  void _endLoading() {
+    if (!mounted) return;
+    setState(() {
+      _loadingDone = 0;
+      _loadingTotal = 0;
+    });
+  }
+
   Future<void> _addImages() async {
-    if (_busy) return;
+    if (_locked) return;
     try {
       // The camera plugin has no desktop build, so a saved Camera choice falls
       // back to the gallery if the app is ever opened somewhere else.
-      final bool wantsCamera =
-          _photoSource == PhotoSource.camera && isPhoneOS;
+      final bool wantsCamera = _photoSource == PhotoSource.camera && isPhoneOS;
       if (wantsCamera) {
         final List<Uint8List> shots = await CameraScreen.open(context);
         if (!mounted || shots.isEmpty) return;
-        _ingest(await ImagePickerService.instance.addCaptures(shots));
+        _ingest(
+          await ImagePickerService.instance.addCaptures(
+            shots,
+            onProgress: _advanceLoading,
+          ),
+        );
         return;
       }
 
-      _ingest(await ImagePickerService.instance.pick(source: _photoSource));
+      _ingest(
+        await ImagePickerService.instance.pick(
+          source: _photoSource,
+          onProgress: _advanceLoading,
+        ),
+      );
     } catch (error) {
       _notify('Could not open the images: $error', isError: true);
+    } finally {
+      _endLoading();
     }
   }
 
@@ -589,24 +648,38 @@ class _ConverterScreenState extends State<ConverterScreen> {
   /// through exactly the same path as picked files, so they are added as the
   /// camera recorded them.
   Future<void> _takePhotos() async {
-    if (_busy) return;
+    if (_locked) return;
     try {
       final List<Uint8List> shots = await CameraScreen.open(context);
       if (!mounted || shots.isEmpty) return;
-      _ingest(await ImagePickerService.instance.addCaptures(shots));
+      _ingest(
+        await ImagePickerService.instance.addCaptures(
+          shots,
+          onProgress: _advanceLoading,
+        ),
+      );
     } catch (error) {
       _notify('Could not open the camera: $error', isError: true);
+    } finally {
+      _endLoading();
     }
   }
 
   /// Photos dragged from the file manager onto the window, or from the desktop
   /// onto the page in a browser.
   Future<void> _addDropped(List<DropItem> files) async {
-    if (_busy || files.isEmpty) return;
+    if (_locked || files.isEmpty) return;
     try {
-      _ingest(await ImagePickerService.instance.addDropped(files));
+      _ingest(
+        await ImagePickerService.instance.addDropped(
+          files,
+          onProgress: _advanceLoading,
+        ),
+      );
     } catch (error) {
       _notify('Could not read the dropped files: $error', isError: true);
+    } finally {
+      _endLoading();
     }
   }
 
@@ -630,7 +703,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
   }
 
   Future<void> _createPdf() async {
-    if (_images.isEmpty || _busy) return;
+    if (_images.isEmpty || _locked) return;
     final int total = _images.length;
     setState(() {
       _busy = true;
@@ -668,7 +741,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
       if (result.saved) {
         _notify(
           'Saved to ${result.displayPath ?? result.path}'
-              '${_password == null ? '' : ' (password protected)'}',
+          '${_password == null ? '' : ' (password protected)'}',
           // A browser download cannot be reopened from the page.
           actionLabel: isWeb ? null : 'Open',
           onAction: isWeb ? null : () => _openSaved(result),
@@ -693,7 +766,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
   /// The row is found by id after the turn, not by index: the isolate runs long
   /// enough for a drag to have moved it.
   Future<void> _rotate(SelectedImage image) async {
-    if (_busy) return;
+    if (_locked) return;
     try {
       final SelectedImage turned = await ImagePickerService.instance
           .rotateQuarterTurn(image);
@@ -721,7 +794,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
   static const int _confirmClearFrom = 3;
 
   Future<void> _clearAll() async {
-    if (_images.isEmpty || _busy) return;
+    if (_images.isEmpty || _locked) return;
 
     if (_images.length >= _confirmClearFrom) {
       final int count = _images.length;
@@ -752,7 +825,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
 
   /// Empties the list and offers one tap of undo in case it was a slip.
   void _clearNow() {
-    if (_images.isEmpty || _busy) return;
+    if (_images.isEmpty || _locked) return;
     final List<SelectedImage> removed = List<SelectedImage>.of(_images);
     setState(_images.clear);
     _persist();
@@ -835,6 +908,63 @@ class _ConverterScreenState extends State<ConverterScreen> {
         onAction: onAction,
       );
     }
+  }
+}
+
+/// Shown above the photo list while picked photos are still being prepared.
+class _LoadingBanner extends StatelessWidget {
+  const _LoadingBanner({required this.label, required this.fraction});
+
+  final String label;
+  final double? fraction;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: scheme.onSecondaryContainer,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            LinearProgressIndicator(
+              value: fraction,
+              borderRadius: BorderRadius.circular(4),
+              color: scheme.onSecondaryContainer,
+              backgroundColor: scheme.onSecondaryContainer.withValues(
+                alpha: 0.2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

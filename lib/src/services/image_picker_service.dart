@@ -2,10 +2,10 @@ import 'dart:typed_data';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show kIsWeb;
 
-import '../core/photo_info.dart';
-import '../core/photo_normalizer.dart';
+import '../core/background_job.dart';
+import '../core/photo_preparation.dart';
 import '../core/platform_decoder.dart';
 import '../models/selected_image.dart';
 
@@ -19,6 +19,9 @@ extension PhotoSourceLabels on PhotoSource {
     PhotoSource.camera => 'Camera',
   };
 }
+
+/// Called as photos are prepared for the list: `done` of `total` finished.
+typedef ImageLoadProgress = void Function(int done, int total);
 
 /// Result of one picker session.
 class PickedImages {
@@ -43,7 +46,10 @@ class ImagePickerService {
   /// The gallery is the default because it is the shortest way to a photo on a
   /// phone; the file browser stays one setting away for downloads and for the
   /// formats a gallery may hide.
-  Future<PickedImages?> pick({PhotoSource source = PhotoSource.gallery}) async {
+  Future<PickedImages?> pick({
+    PhotoSource source = PhotoSource.gallery,
+    ImageLoadProgress? onProgress,
+  }) async {
     final List<PlatformFile> files = await FilePicker.pickFiles(
       dialogTitle: 'Choose photos',
       type: source == PhotoSource.gallery ? FileType.image : FileType.custom,
@@ -68,10 +74,12 @@ class ImagePickerService {
       return null;
     }
 
+    onProgress?.call(0, files.length);
     final List<SelectedImage> images = <SelectedImage>[];
     final List<String> rejected = <String>[];
 
-    for (final PlatformFile file in files) {
+    for (int i = 0; i < files.length; i++) {
+      final PlatformFile file = files[i];
       final SelectedImage? image = await _toSelected(
         await _readBytes(file),
         file.name,
@@ -81,6 +89,8 @@ class ImagePickerService {
       } else {
         images.add(image);
       }
+      onProgress?.call(i + 1, files.length);
+      await _letThePagePaint();
     }
 
     return PickedImages(images: images, rejected: rejected);
@@ -91,11 +101,16 @@ class ImagePickerService {
   /// On desktop they arrive as a path; in a browser they arrive as bytes.
   /// Both are read here, and both go through the same checks as picked files,
   /// so an unsupported file is reported rather than half-added.
-  Future<PickedImages> addDropped(List<DropItem> items) async {
+  Future<PickedImages> addDropped(
+    List<DropItem> items, {
+    ImageLoadProgress? onProgress,
+  }) async {
     final List<SelectedImage> images = <SelectedImage>[];
     final List<String> rejected = <String>[];
 
-    for (final DropItem item in items) {
+    onProgress?.call(0, items.length);
+    for (int i = 0; i < items.length; i++) {
+      final DropItem item = items[i];
       final SelectedImage? image = await _toSelected(
         await _readDropped(item),
         item.name,
@@ -105,6 +120,8 @@ class ImagePickerService {
       } else {
         images.add(image);
       }
+      onProgress?.call(i + 1, items.length);
+      await _letThePagePaint();
     }
 
     return PickedImages(images: images, rejected: rejected);
@@ -135,13 +152,17 @@ class ImagePickerService {
   ///
   /// Each gets a distinct name, so a batch of pages does not all claim to be
   /// the same file when the PDF is named after the first photo.
-  Future<PickedImages> addCaptures(List<Uint8List> photos) async {
+  Future<PickedImages> addCaptures(
+    List<Uint8List> photos, {
+    ImageLoadProgress? onProgress,
+  }) async {
     final DateTime at = DateTime.now();
     String two(int value) => value.toString().padLeft(2, '0');
     final String stamp =
         '${at.year}${two(at.month)}${two(at.day)}_'
         '${two(at.hour)}${two(at.minute)}${two(at.second)}';
 
+    onProgress?.call(0, photos.length);
     final List<SelectedImage> images = <SelectedImage>[];
     final List<String> rejected = <String>[];
     for (int i = 0; i < photos.length; i++) {
@@ -152,6 +173,8 @@ class ImagePickerService {
       } else {
         images.add(image);
       }
+      onProgress?.call(i + 1, photos.length);
+      await _letThePagePaint();
     }
     return PickedImages(images: images, rejected: rejected);
   }
@@ -160,13 +183,20 @@ class ImagePickerService {
   ///
   /// Ids still come from here, so a restored photo and one added afterwards
   /// can never share a key and confuse the reorderable list.
-  SelectedImage adopt(Uint8List bytes, String name, int width, int height) {
+  SelectedImage adopt(
+    Uint8List bytes,
+    String name,
+    int width,
+    int height, {
+    String? digest,
+  }) {
     return SelectedImage(
       id: _nextId++,
       name: name,
       bytes: bytes,
       width: width,
       height: height,
+      digest: digest,
     );
   }
 
@@ -176,20 +206,19 @@ class ImagePickerService {
   /// not freeze the list while it turns, and the result keeps the same id so
   /// the row stays where it is in the reorderable list.
   Future<SelectedImage> rotateQuarterTurn(SelectedImage image) async {
-    final Uint8List bytes = await compute(
-      rotateQuarterTurnBytes,
-      image.bytes,
+    final RotatedPhoto turned = await runInBackground(
+      () => rotatePhotoBytes(image.bytes),
     );
-    final PhotoInfo? info = readPhotoInfo(bytes);
-    if (info == null) {
+    if (turned.width == 0 || turned.height == 0) {
       return image;
     }
     return SelectedImage(
       id: image.id,
       name: image.name,
-      bytes: bytes,
-      width: info.width,
-      height: info.height,
+      bytes: turned.bytes,
+      width: turned.width,
+      height: turned.height,
+      digest: turned.digest,
     );
   }
 
@@ -200,30 +229,44 @@ class ImagePickerService {
     }
 
     // EXIF rotation lives in metadata, which PDF viewers ignore.
-    Uint8List bytes = bakeJpegOrientation(raw);
-    PhotoInfo? info = readPhotoInfo(bytes);
+    final PreparedPhoto? prepared = await runInBackground(
+      () => preparePhotoBytes(raw),
+    );
+    if (prepared != null) {
+      return _adoptPrepared(prepared, name);
+    }
 
     // HEIC/AVIF and other container formats only the engine understands:
     // transcode once here so the PDF writer gets pixels it can embed.
-    if (info == null) {
-      final Uint8List? converted = await decodeWithPlatformCodec(bytes);
-      if (converted == null) {
-        return null;
-      }
-      final PhotoInfo? convertedInfo = readPhotoInfo(converted);
-      if (convertedInfo == null) {
-        return null;
-      }
-      bytes = converted;
-      info = convertedInfo;
+    final Uint8List? converted = await decodeWithPlatformCodec(raw);
+    if (converted == null) {
+      return null;
     }
+    final PreparedPhoto? ready = await runInBackground(
+      () => readyPhotoBytes(converted),
+    );
+    if (ready == null) {
+      return null;
+    }
+    return _adoptPrepared(ready, name);
+  }
 
+  SelectedImage _adoptPrepared(PreparedPhoto photo, String name) {
     return SelectedImage(
       id: _nextId++,
       name: name,
-      bytes: bytes,
-      width: info.width,
-      height: info.height,
+      bytes: photo.bytes,
+      width: photo.width,
+      height: photo.height,
+      digest: photo.digest,
     );
+  }
+
+  /// Hands the thread back for a frame on the web, where there are no
+  /// isolates and the preparing runs on the page's own thread.
+  Future<void> _letThePagePaint() async {
+    if (kIsWeb) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
   }
 }

@@ -29,70 +29,74 @@ class ImageCard extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-          child: Row(
-            children: <Widget>[
-              _Thumbnail(image: image, position: position),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      image.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w500,
+    // Each row paints on its own layer, so a scroll or a drag does not
+    // repaint the thumbnails around it.
+    return RepaintBoundary(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+            child: Row(
+              children: <Widget>[
+                _Thumbnail(image: image, position: position),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        image.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${image.dimensionsLabel} px · ${image.sizeLabel} · '
-                      'page $position',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
+                      const SizedBox(height: 2),
+                      Text(
+                        '${image.dimensionsLabel} px · ${image.sizeLabel} · '
+                        'page $position',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Rotate',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onRotate,
+                  icon: const Icon(Icons.rotate_right, size: 20),
+                ),
+                IconButton(
+                  tooltip: 'Remove',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onRemove,
+                  icon: const Icon(Icons.close, size: 20),
+                ),
+                Tooltip(
+                  message: 'Drag to reorder',
+                  child: ReorderableDragStartListener(
+                    index: position - 1,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 12,
+                      ),
+                      child: Icon(
+                        Icons.drag_indicator,
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: 'Rotate',
-                visualDensity: VisualDensity.compact,
-                onPressed: onRotate,
-                icon: const Icon(Icons.rotate_right, size: 20),
-              ),
-              IconButton(
-                tooltip: 'Remove',
-                visualDensity: VisualDensity.compact,
-                onPressed: onRemove,
-                icon: const Icon(Icons.close, size: 20),
-              ),
-              Tooltip(
-                message: 'Drag to reorder',
-                child: ReorderableDragStartListener(
-                  index: position - 1,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 12,
-                    ),
-                    child: Icon(
-                      Icons.drag_indicator,
-                      color: scheme.onSurfaceVariant,
-                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -125,17 +129,16 @@ class _Thumbnail extends StatelessWidget {
               // Shown whole: the thumbnail is the photo, not a crop of it.
               fit: BoxFit.contain,
               cacheWidth: 180,
+              // A 60 px thumbnail does not need a costly filter.
+              filterQuality: FilterQuality.low,
               gaplessPlayback: true,
-              errorBuilder: (
-                BuildContext context,
-                Object error,
-                StackTrace? stackTrace,
-              ) {
-                return Icon(
-                  Icons.broken_image_outlined,
-                  color: scheme.onSurfaceVariant,
-                );
-              },
+              errorBuilder:
+                  (BuildContext context, Object error, StackTrace? stackTrace) {
+                    return Icon(
+                      Icons.broken_image_outlined,
+                      color: scheme.onSurfaceVariant,
+                    );
+                  },
             ),
           ),
         ),

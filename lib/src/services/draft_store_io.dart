@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/photo_preparation.dart';
 import '../models/selected_image.dart';
 import 'image_picker_service.dart';
 
@@ -60,12 +60,16 @@ class DraftStore {
           final File photo = File(_pathOf(dir, file));
           if (!await photo.exists()) continue;
           final Uint8List bytes = await photo.readAsBytes();
+          // The file name is the content key it was saved under, so a restored
+          // photo does not have to be hashed again.
+          final int dot = file.lastIndexOf('.');
           images.add(
             ImagePickerService.instance.adopt(
               bytes,
               name,
               width is int ? width : 0,
               height is int ? height : 0,
+              digest: dot > 0 ? file.substring(0, dot) : null,
             ),
           );
         }
@@ -174,7 +178,7 @@ class DraftStore {
   /// Named after the bytes, so an unchanged photo is never rewritten and the
   /// same photo picked twice takes one slot on disk.
   static String _fileNameOf(SelectedImage image) {
-    final String digest = sha1.convert(image.bytes).toString().substring(0, 24);
+    final String digest = image.digest ?? draftDigest(image.bytes);
     return image.isJpeg ? '$digest.jpg' : '$digest.img';
   }
 }

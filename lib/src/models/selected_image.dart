@@ -8,6 +8,7 @@ class SelectedImage {
     required this.bytes,
     required this.width,
     required this.height,
+    this.digest,
   });
 
   final int id;
@@ -15,6 +16,11 @@ class SelectedImage {
   final Uint8List bytes;
   final int width;
   final int height;
+
+  /// Short content key made when the photo was prepared, off the UI thread.
+  /// The draft store names the photo's file after it. `null` for a photo made
+  /// in a test, or one built without preparation; the store then hashes it.
+  final String? digest;
 
   int get byteSize => bytes.length;
 

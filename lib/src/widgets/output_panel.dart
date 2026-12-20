@@ -30,6 +30,9 @@ class OutputPanel extends StatefulWidget {
     required this.onAddPhotos,
     this.onTakePhoto,
     this.busyNote,
+    this.loading = false,
+    this.loadingLabel,
+    this.loadingFraction,
     super.key,
   });
 
@@ -72,6 +75,15 @@ class OutputPanel extends StatefulWidget {
   /// ties up the window it runs in.
   final String? busyNote;
 
+  /// True while picked photos are still being prepared for the list.
+  final bool loading;
+
+  /// The line shown with the loading bar, such as "Loading photo 2 of 5…".
+  final String? loadingLabel;
+
+  /// 0..1 for the loading bar; `null` when the total is not known yet.
+  final double? loadingFraction;
+
   @override
   State<OutputPanel> createState() => _OutputPanelState();
 }
@@ -85,8 +97,7 @@ class _OutputPanelState extends State<OutputPanel> {
     final PdfSettings settings = widget.settings;
     final List<String> parts = <String>[
       settings.pageSize.label,
-      if (settings.pageSize == PageSizeMode.fitImage)
-        settings.imageFit.label,
+      if (settings.pageSize == PageSizeMode.fitImage) settings.imageFit.label,
       if (settings.pageSize != PageSizeMode.fitImage) ...<String>[
         settings.orientation.label,
         '${settings.marginMm.round()} mm margin',
@@ -102,12 +113,19 @@ class _OutputPanelState extends State<OutputPanel> {
     final ColorScheme scheme = theme.colorScheme;
     final PdfSettings settings = widget.settings;
     final String? password = widget.password;
-    final bool busy = widget.busy;
+    final bool building = widget.busy;
+    final bool loading = widget.loading;
+    final String? loadingLabel = widget.loadingLabel;
+    final double? loadingFraction = widget.loadingFraction;
+    // Loading photos blocks the same choices as a build, without claiming a
+    // PDF is being made.
+    final bool busy = building || loading;
     final PdfProgress? progress = widget.progress;
     final int photoCount = widget.photoCount;
     final String fileName = widget.fileName;
     final SaveLocation location = widget.location;
-    final ValueChanged<PdfSettings> onSettingsChanged = widget.onSettingsChanged;
+    final ValueChanged<PdfSettings> onSettingsChanged =
+        widget.onSettingsChanged;
     final ValueChanged<double> onMarginChanged = widget.onMarginChanged;
     final VoidCallback onMarginChangeEnd = widget.onMarginChangeEnd;
     final VoidCallback onEditPassword = widget.onEditPassword;
@@ -380,9 +398,7 @@ class _OutputPanelState extends State<OutputPanel> {
         border: _expanded
             ? Border(top: BorderSide(color: scheme.outlineVariant))
             : null,
-        borderRadius: const BorderRadius.vertical(
-          bottom: Radius.circular(16),
-        ),
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
         boxShadow: _expanded
             ? <BoxShadow>[
                 BoxShadow(
@@ -464,7 +480,21 @@ class _OutputPanelState extends State<OutputPanel> {
             ),
             const SizedBox(height: 12),
           ],
-          if (busy && progress != null) ...<Widget>[
+          if (loading) ...<Widget>[
+            LinearProgressIndicator(
+              value: loadingFraction,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              loadingLabel ?? 'Loading photos…',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (building && progress != null) ...<Widget>[
             LinearProgressIndicator(
               value: progress.fraction,
               borderRadius: BorderRadius.circular(4),
@@ -503,7 +533,7 @@ class _OutputPanelState extends State<OutputPanel> {
           FilledButton.icon(
             onPressed: photoCount == 0 || busy ? null : onCreate,
             icon: const Icon(Icons.picture_as_pdf_outlined),
-            label: Text(busy ? 'Creating PDF…' : 'Create PDF'),
+            label: Text(building ? 'Creating PDF…' : 'Create PDF'),
           ),
           const SizedBox(height: 8),
           if (onTakePhoto == null)
