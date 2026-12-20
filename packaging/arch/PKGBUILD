@@ -5,7 +5,7 @@
 #   cp dist/photo2pdf-*-linux-x86_64.tar.gz packaging/arch/
 #   cd packaging/arch && makepkg -f
 pkgname=photo2pdf
-pkgver=1.1.1
+pkgver=1.1.2
 pkgrel=1
 pkgdesc="Turn photos into one PDF, and a PDF back into photos"
 arch=('x86_64')
