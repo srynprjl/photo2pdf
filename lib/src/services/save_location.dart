@@ -93,6 +93,23 @@ String pdfFolderName(String sourceName) {
   return safe.isEmpty || safe == '.' || safe == '..' ? 'pages' : safe;
 }
 
+/// The file name a person typed, made safe for every file system: no path
+/// parts, no reserved characters, and a single `.pdf` suffix. Returns `''`
+/// when nothing usable is left.
+String cleanPdfStem(String input) {
+  String stem = input.trim();
+  if (stem.toLowerCase().endsWith('.pdf')) {
+    stem = stem.substring(0, stem.length - 4);
+  }
+  stem = stem
+      .replaceAll(RegExp(r'[\\/:*?"<>|]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  // A name made only of dots would be a hidden file, or `..`.
+  if (stem.replaceAll('.', '').isEmpty) return '';
+  return stem;
+}
+
 /// `1.jpg`, `2.jpg`: one photo per page, numbered in the order they are saved,
 /// so a folder of pages reads as a sequence.
 String pageFileName(int number) => '$number.jpg';

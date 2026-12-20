@@ -30,6 +30,7 @@ Widget _panel({
           onEditPassword: () {},
           onRemovePassword: () {},
           onCreate: () {},
+          onRename: () {},
           onAddPhotos: () {},
         ),
       ),
@@ -72,5 +73,44 @@ void main() {
 
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.text('Create PDF'), findsOneWidget);
+  });
+
+  testWidgets('tapping the file name asks for a new name', (
+    WidgetTester tester,
+  ) async {
+    int renamed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            height: 700,
+            child: OutputPanel(
+              settings: const PdfSettings(
+                pageSize: PageSizeMode.a4,
+                marginMm: 10,
+              ),
+              password: null,
+              busy: false,
+              progress: null,
+              photoCount: 1,
+              fileName: 'scan.pdf',
+              location: const SaveLocation(),
+              onSettingsChanged: (PdfSettings _) {},
+              onMarginChanged: (double _) {},
+              onMarginChangeEnd: () {},
+              onEditPassword: () {},
+              onRemovePassword: () {},
+              onCreate: () {},
+              onRename: () => renamed++,
+              onAddPhotos: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('scan.pdf'));
+    expect(renamed, 1);
   });
 }

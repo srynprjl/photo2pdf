@@ -26,6 +26,7 @@ class OutputPanel extends StatefulWidget {
     required this.onEditPassword,
     required this.onRemovePassword,
     required this.onCreate,
+    required this.onRename,
     required this.onAddPhotos,
     this.onTakePhoto,
     this.busyNote,
@@ -59,6 +60,9 @@ class OutputPanel extends StatefulWidget {
   final VoidCallback onEditPassword;
   final VoidCallback onRemovePassword;
   final VoidCallback onCreate;
+
+  /// Opens the dialog that changes the file name before it is saved.
+  final VoidCallback onRename;
   final VoidCallback onAddPhotos;
 
   /// Only given on a phone, where the camera can actually be started.
@@ -109,6 +113,7 @@ class _OutputPanelState extends State<OutputPanel> {
     final VoidCallback onEditPassword = widget.onEditPassword;
     final VoidCallback onRemovePassword = widget.onRemovePassword;
     final VoidCallback onCreate = widget.onCreate;
+    final VoidCallback onRename = widget.onRename;
     final VoidCallback onAddPhotos = widget.onAddPhotos;
     final VoidCallback? onTakePhoto = widget.onTakePhoto;
     final String? busyNote = widget.busyNote;
@@ -401,11 +406,33 @@ class _OutputPanelState extends State<OutputPanel> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    fileName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall,
+                  child: Tooltip(
+                    message: 'Rename PDF',
+                    child: InkWell(
+                      onTap: busy ? null : onRename,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                fileName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              Icons.edit_outlined,
+                              size: 16,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),

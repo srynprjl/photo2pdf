@@ -11,6 +11,7 @@ import '../core/pdf_builder.dart';
 import '../core/platform_info.dart';
 import '../models/selected_image.dart';
 import '../services/draft_store.dart';
+import '../services/file_opener.dart';
 import '../services/image_picker_service.dart';
 import '../services/pdf_saver.dart';
 import '../services/pdf_worker.dart';
@@ -80,6 +81,12 @@ class _ConverterScreenState extends State<ConverterScreen> {
   /// Lives with the screen: the dialog is gone before its text is read, and a
   /// controller disposed any earlier trips a framework assertion.
   final TextEditingController _passwordController = TextEditingController();
+
+  /// The name typed in the rename dialog, without `.pdf`. Null means the
+  /// suggested name is used.
+  String? _customName;
+
+  final TextEditingController _nameController = TextEditingController();
 
   @override
   void initState() {
@@ -170,6 +177,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
   @override
   void dispose() {
     _passwordController.dispose();
+    _nameController.dispose();
     super.dispose();
   }
 
@@ -261,6 +269,50 @@ class _ConverterScreenState extends State<ConverterScreen> {
     setState(() => _password = value.isEmpty ? null : value);
   }
 
+  /// Asks for the name of the next PDF. The name is kept for the rest of the
+  /// visit, so it only has to be typed once.
+  Future<void> _renamePdf() async {
+    if (_busy) return;
+    final String current = _currentFileName();
+    _nameController.text = current.toLowerCase().endsWith('.pdf')
+        ? current.substring(0, current.length - 4)
+        : current;
+    _nameController.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _nameController.text.length,
+    );
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('Rename PDF'),
+        content: TextField(
+          controller: _nameController,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(
+            labelText: 'File name',
+            suffixText: '.pdf',
+            helperText: 'Leave it empty to use the suggested name.',
+          ),
+          onSubmitted: (String _) => Navigator.of(context).pop(true),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Use name'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final String cleaned = cleanPdfStem(_nameController.text);
+    setState(() => _customName = cleaned.isEmpty ? null : cleaned);
+  }
+
   int get _totalBytes => _images.fold(
     0,
     (int total, SelectedImage image) => total + image.byteSize,
@@ -347,7 +399,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
               busy: _busy,
               progress: _progress,
               photoCount: _images.length,
-              fileName: _suggestedFileName(),
+              fileName: _currentFileName(),
               location: _saveLocation,
               onSettingsChanged: _applySettings,
               onMarginChanged: _dragMargin,
@@ -355,6 +407,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
               onEditPassword: _editPassword,
               onRemovePassword: () => setState(() => _password = null),
               onCreate: _createPdf,
+              onRename: _renamePdf,
               onAddPhotos: _addImages,
               onTakePhoto: _canTakePhotos ? _takePhotos : null,
               // A browser has no isolates, so the build ties up this tab; say so
@@ -607,17 +660,22 @@ class _ConverterScreenState extends State<ConverterScreen> {
 
       final SaveResult result = await PdfSaver.save(
         bytes,
-        _suggestedFileName(),
+        _currentFileName(),
         location: _saveLocation,
       );
       if (!mounted) return;
 
-      _notify(
-        result.saved
-            ? 'Saved to ${result.displayPath ?? result.path}'
-                  '${_password == null ? '' : ' (password protected)'}'
-            : 'Save cancelled',
-      );
+      if (result.saved) {
+        _notify(
+          'Saved to ${result.displayPath ?? result.path}'
+              '${_password == null ? '' : ' (password protected)'}',
+          // A browser download cannot be reopened from the page.
+          actionLabel: isWeb ? null : 'Open',
+          onAction: isWeb ? null : () => _openSaved(result),
+        );
+      } else {
+        _notify('Save cancelled');
+      }
     } catch (error) {
       _notify('Could not create the PDF: $error', isError: true);
     } finally {
@@ -729,6 +787,23 @@ class _ConverterScreenState extends State<ConverterScreen> {
     _persist();
   }
 
+  /// Opens the PDF that was just saved, with the app the system uses for it.
+  Future<void> _openSaved(SaveResult result) async {
+    final String? path = result.path;
+    if (path == null || path.isEmpty) return;
+    final bool opened = await openSavedFile(path);
+    if (!opened && mounted) {
+      _notify(
+        'Could not open the PDF. Find it at ${result.displayPath ?? path}.',
+        isError: true,
+      );
+    }
+  }
+
+  /// The name the next PDF gets: what the person typed, or the suggestion.
+  String _currentFileName() =>
+      _customName == null ? _suggestedFileName() : '$_customName.pdf';
+
   String _suggestedFileName() {
     if (_images.length == 1) {
       final String stem = _images.first.name.replaceFirst(
@@ -745,9 +820,20 @@ class _ConverterScreenState extends State<ConverterScreen> {
         '${two(now.hour)}${two(now.minute)}.pdf';
   }
 
-  void _notify(String message, {bool isError = false}) {
+  void _notify(
+    String message, {
+    bool isError = false,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     if (mounted) {
-      showNotice(context, message, isError: isError);
+      showNotice(
+        context,
+        message,
+        isError: isError,
+        actionLabel: actionLabel,
+        onAction: onAction,
+      );
     }
   }
 }
