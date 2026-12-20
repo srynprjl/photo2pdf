@@ -120,6 +120,32 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
+      # The Flutter action unpacks its archive with `unzip`, which the current
+      # Windows image no longer ships. Git Bash does have the system tar, and
+      # it reads zip files, so a small wrapper gives the action its command.
+      - name: Give Git Bash an unzip
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          # Takes the flags the Flutter action uses: -q -o, the zip, and -d dir.
+          set -e
+          dest=.
+          archive=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest=$2; shift 2 ;;
+              -*) shift ;;
+              *) archive=$1; shift ;;
+            esac
+          done
+          mkdir -p "$dest"
+          exec /c/Windows/System32/tar.exe -xf "$archive" -C "$dest"
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/unzip"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
