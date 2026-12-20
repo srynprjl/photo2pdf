@@ -8,9 +8,10 @@ import '../services/settings_store.dart';
 /// Everything that decides what the PDF looks like, plus the two buttons that
 /// act on the photo list.
 ///
-/// Stateless on purpose: the screen owns the values, so a change here is one
-/// callback away from the state and the settings store.
-class OutputPanel extends StatelessWidget {
+/// The screen owns the values, so a change here is one callback away from
+/// the state and the settings store. Only the open/closed state of the
+/// settings lives here: it starts closed so the panel stays short.
+class OutputPanel extends StatefulWidget {
   const OutputPanel({
     required this.settings,
     required this.password,
@@ -68,9 +69,49 @@ class OutputPanel extends StatelessWidget {
   final String? busyNote;
 
   @override
+  State<OutputPanel> createState() => _OutputPanelState();
+}
+
+class _OutputPanelState extends State<OutputPanel> {
+  /// Closed by default: the settings are one tap away, not in the way.
+  bool _expanded = false;
+
+  /// A one-line summary of the settings shown in the header.
+  String _summary() {
+    final PdfSettings settings = widget.settings;
+    final List<String> parts = <String>[
+      settings.pageSize.label,
+      if (settings.pageSize == PageSizeMode.fitImage)
+        settings.imageFit.label,
+      if (settings.pageSize != PageSizeMode.fitImage) ...<String>[
+        settings.orientation.label,
+        '${settings.marginMm.round()} mm margin',
+        settings.imageFit.label,
+      ],
+    ];
+    return parts.join(' · ');
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
+    final PdfSettings settings = widget.settings;
+    final String? password = widget.password;
+    final bool busy = widget.busy;
+    final PdfProgress? progress = widget.progress;
+    final int photoCount = widget.photoCount;
+    final String fileName = widget.fileName;
+    final SaveLocation location = widget.location;
+    final ValueChanged<PdfSettings> onSettingsChanged = widget.onSettingsChanged;
+    final ValueChanged<double> onMarginChanged = widget.onMarginChanged;
+    final VoidCallback onMarginChangeEnd = widget.onMarginChangeEnd;
+    final VoidCallback onEditPassword = widget.onEditPassword;
+    final VoidCallback onRemovePassword = widget.onRemovePassword;
+    final VoidCallback onCreate = widget.onCreate;
+    final VoidCallback onAddPhotos = widget.onAddPhotos;
+    final VoidCallback? onTakePhoto = widget.onTakePhoto;
+    final String? busyNote = widget.busyNote;
     // With a page cut to the photo, the margin and orientation do nothing.
     final bool fixedPage = settings.pageSize != PageSizeMode.fitImage;
     final bool pageOptionsDisabled = !fixedPage || busy;
@@ -78,8 +119,7 @@ class OutputPanel extends StatelessWidget {
     final Widget settingsBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text('Output', style: theme.textTheme.titleLarge),
-        const SizedBox(height: 2),
+        const SizedBox(height: 14),
         Text(
           'How each page of the PDF looks.',
           style: theme.textTheme.bodySmall?.copyWith(
@@ -245,24 +285,108 @@ class OutputPanel extends StatelessWidget {
       ],
     );
 
-    // The settings scroll under this bar on a short screen, so it carries a
-    // soft shadow: without it a half-scrolled row looks cut off rather than
-    // scrolled past.
+    // The header stays put and toggles the settings below it. It sits on a
+    // soft tinted band so the whole card reads as one unit when closed.
+    final Widget header = Material(
+      color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+      child: InkWell(
+        onTap: () => setState(() => _expanded = !_expanded),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.tune,
+                  size: 20,
+                  color: scheme.onSecondaryContainer,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text('Output', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 1),
+                    Text(
+                      _summary(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Tooltip(
+                message: _expanded ? 'Hide options' : 'Show options',
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.surface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: scheme.outlineVariant),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _expanded ? 'Hide' : 'Options',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        _expanded ? Icons.expand_less : Icons.expand_more,
+                        size: 18,
+                        color: scheme.primary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    // When closed, the file line and the buttons sit directly under the
+    // header with no rule between them. When open, the settings scroll under
+    // this bar, so it gets a rule and a soft shadow.
     final Widget pinned = Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        border: _expanded
+            ? Border(top: BorderSide(color: scheme.outlineVariant))
+            : null,
         borderRadius: const BorderRadius.vertical(
           bottom: Radius.circular(16),
         ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: scheme.shadow.withValues(alpha: 0.06),
-            blurRadius: 12,
-            offset: const Offset(0, -4),
-          ),
-        ],
+        boxShadow: _expanded
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.06),
+                  blurRadius: 12,
+                  offset: const Offset(0, -4),
+                ),
+              ]
+            : const <BoxShadow>[],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -270,26 +394,41 @@ class OutputPanel extends StatelessWidget {
           if (photoCount > 0) ...<Widget>[
             Row(
               children: <Widget>[
-                _Label('Output file', theme: theme),
-                const Spacer(),
-                Text(
-                  '$photoCount page${photoCount == 1 ? '' : 's'}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                Icon(
+                  Icons.picture_as_pdf_outlined,
+                  size: 18,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    fileName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '$photoCount page${photoCount == 1 ? '' : 's'}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              fileName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 4),
             _Hint(
               location.askEveryTime
                   ? 'You pick the folder when saving.'
@@ -300,12 +439,12 @@ class OutputPanel extends StatelessWidget {
           ],
           if (busy && progress != null) ...<Widget>[
             LinearProgressIndicator(
-              value: progress!.fraction,
+              value: progress.fraction,
               borderRadius: BorderRadius.circular(4),
             ),
             const SizedBox(height: 6),
             Text(
-              progress!.label,
+              progress.label,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -323,7 +462,7 @@ class OutputPanel extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      busyNote!,
+                      busyNote,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -340,25 +479,39 @@ class OutputPanel extends StatelessWidget {
             label: Text(busy ? 'Creating PDF…' : 'Create PDF'),
           ),
           const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: busy ? null : onAddPhotos,
-            icon: const Icon(Icons.add_photo_alternate_outlined),
-            label: const Text('Add photos'),
-          ),
-          if (onTakePhoto != null) ...<Widget>[
-            const SizedBox(height: 8),
+          if (onTakePhoto == null)
             OutlinedButton.icon(
-              onPressed: busy ? null : onTakePhoto,
-              icon: const Icon(Icons.photo_camera_outlined),
-              label: const Text('Take photo'),
+              onPressed: busy ? null : onAddPhotos,
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              label: const Text('Add photos'),
+            )
+          else
+            // Two secondary actions share one row, so the panel stays short.
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : onAddPhotos,
+                    icon: const Icon(Icons.add_photo_alternate_outlined),
+                    label: const Text('Add photos'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : onTakePhoto,
+                    icon: const Icon(Icons.photo_camera_outlined),
+                    label: const Text('Take photo'),
+                  ),
+                ),
+              ],
             ),
-          ],
         ],
       ),
     );
 
     final Widget settingsPane = SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
       child: settingsBlock,
     );
 
@@ -366,6 +519,14 @@ class OutputPanel extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
+          if (!_expanded) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[header, pinned],
+            );
+          }
+
           // Only the settings scroll, so the two buttons stay in view however
           // many options are added — but a phone held sideways is shorter than
           // the buttons alone, and there the whole card scrolls instead of
@@ -382,7 +543,7 @@ class OutputPanel extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[settingsPane, pinned],
+                children: <Widget>[header, settingsPane, pinned],
               ),
             );
           }
@@ -391,6 +552,7 @@ class OutputPanel extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              header,
               Flexible(child: settingsPane),
               pinned,
             ],
