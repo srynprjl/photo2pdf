@@ -68,6 +68,10 @@ class _ConverterScreenState extends State<ConverterScreen> {
   /// True while a video dialog or frame job is in progress.
   bool _videoFlow = false;
 
+  /// Whether video-to-pages is offered; off by default in Settings,
+  /// Experimental.
+  bool _videoEnabled = false;
+
   /// Set by the Stop button while video frames are being made.
   bool _cancelLoad = false;
 
@@ -223,6 +227,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
     final SaveLocation location = await SettingsStore.instance
         .loadSaveLocation();
     final PhotoSource source = await SettingsStore.instance.loadPhotoSource();
+    final bool videoEnabled = await SettingsStore.instance.loadVideoEnabled();
     if (!mounted) return;
     setState(() {
       if (saved != null) {
@@ -230,6 +235,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
       }
       _saveLocation = location;
       _photoSource = source;
+      _videoEnabled = videoEnabled;
     });
   }
 
@@ -250,10 +256,12 @@ class _ConverterScreenState extends State<ConverterScreen> {
     final SaveLocation location = await SettingsStore.instance
         .loadSaveLocation();
     final PhotoSource source = await SettingsStore.instance.loadPhotoSource();
+    final bool videoEnabled = await SettingsStore.instance.loadVideoEnabled();
     if (!mounted) return;
     setState(() {
       _saveLocation = location;
       _photoSource = source;
+      _videoEnabled = videoEnabled;
     });
   }
 
@@ -443,7 +451,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
               onRename: _renamePdf,
               onAddPhotos: _addImages,
               onTakePhoto: _canTakePhotos ? _takePhotos : null,
-              onAddVideo: _addVideos,
+              onAddVideo: _videoEnabled ? _addVideos : null,
               loading: _loading,
               loadingLabel: _loading ? _loadingLabel : null,
               loadingFraction: _loading ? _loadingFraction : null,
@@ -498,7 +506,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
     final Widget area = _images.isEmpty
         ? EmptyState(
             onAddImages: _locked ? null : _addImages,
-            onAddVideo: _locked ? null : _addVideos,
+            onAddVideo: _videoEnabled && !_locked ? _addVideos : null,
             onTakePhoto: _canTakePhotos && !_locked ? _takePhotos : null,
           )
         : _buildPhotoList(context);
@@ -640,6 +648,13 @@ class _ConverterScreenState extends State<ConverterScreen> {
   /// Turns videos into pages: one page per chosen time.
   Future<void> _addVideos() async {
     if (_locked) return;
+    if (!_videoEnabled) {
+      _notify(
+        'Videos are off. Turn Add video on in Settings, Experimental.',
+        isError: true,
+      );
+      return;
+    }
     try {
       final List<VideoClip> clips = await VideoPickerService.pick();
       if (!mounted || clips.isEmpty) return;
@@ -877,6 +892,13 @@ class _ConverterScreenState extends State<ConverterScreen> {
     }
 
     if (videos.isEmpty || !mounted) return;
+    if (!_videoEnabled) {
+      _notify(
+        'Videos are off. Turn Add video on in Settings, Experimental.',
+        isError: true,
+      );
+      return;
+    }
     try {
       final List<VideoClip> clips = <VideoClip>[];
       for (final DropItemFile item in videos) {

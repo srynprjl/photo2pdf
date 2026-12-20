@@ -17,6 +17,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   SaveLocation _location = const SaveLocation();
   PhotoSource _photoSource = PhotoSource.gallery;
+  bool _videoEnabled = false;
   bool _ready = false;
 
   bool get _isPhone => isPhoneOS;
@@ -30,10 +31,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     final SaveLocation saved = await SettingsStore.instance.loadSaveLocation();
     final PhotoSource source = await SettingsStore.instance.loadPhotoSource();
+    final bool videoEnabled = await SettingsStore.instance.loadVideoEnabled();
     if (!mounted) return;
     setState(() {
       _location = saved;
       _photoSource = source;
+      _videoEnabled = videoEnabled;
       _ready = true;
     });
   }
@@ -46,6 +49,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _setLocation(SaveLocation next) {
     setState(() => _location = next);
     SettingsStore.instance.saveSaveLocation(next);
+  }
+
+  void _setVideoEnabled(bool enabled) {
+    setState(() => _videoEnabled = enabled);
+    SettingsStore.instance.saveVideoEnabled(enabled);
   }
 
   Future<void> _pickFolder() async {
@@ -76,55 +84,102 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: !_ready
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: <Widget>[
-                const _SectionTitle('Photos'),
-                _PhotoSourceCard(
-                  source: _photoSource,
-                  onChanged: _setPhotoSource,
-                  allowCamera: _isPhone,
-                ),
-                const SizedBox(height: 20),
-                const _SectionTitle('Save location'),
-                if (isWeb)
-                  const Card(
-                    child: ListTile(
-                      leading: Icon(Icons.file_download_outlined),
-                      title: Text('Downloads'),
-                      subtitle: Text(
-                        'A web page cannot write to a folder. Each PDF is a '
-                        'download, and the browser decides where it goes.',
-                      ),
-                    ),
-                  )
-                else ...<Widget>[
-                  _SaveLocationCard(
-                    location: _location,
-                    isPhone: _isPhone,
-                    onChangeFolder: _pickFolder,
-                    onUseDefaultFolder: _location.folder == null
-                        ? null
-                        : _useDefaultFolder,
-                    onAskEveryTime: (bool value) =>
-                        _setLocation(_location.copyWith(askEveryTime: value)),
-                  ),
-                  const SizedBox(height: 12),
-                  _Hint(
-                    _isPhone
-                        ? 'Android only lets an app write into its own folder '
-                              'in Downloads without asking. Turn on "Ask each '
-                              'time" to put a PDF somewhere else.'
-                        : 'Turning this off keeps PDFs in the folder above, so '
-                              'one tap is enough to save.',
-                  ),
-                ],
-              ],
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Settings'),
+          bottom: const TabBar(
+            tabs: <Widget>[
+              Tab(text: 'General'),
+              Tab(text: 'Experimental'),
+            ],
+          ),
+        ),
+        body: !_ready
+            ? const Center(child: CircularProgressIndicator())
+            : TabBarView(
+                children: <Widget>[_buildGeneral(), _buildExperimental()],
+              ),
+      ),
+    );
+  }
+
+  Widget _buildGeneral() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        const _SectionTitle('Photos'),
+        _PhotoSourceCard(
+          source: _photoSource,
+          onChanged: _setPhotoSource,
+          allowCamera: _isPhone,
+        ),
+        const SizedBox(height: 20),
+        const _SectionTitle('Save location'),
+        if (isWeb)
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.file_download_outlined),
+              title: Text('Downloads'),
+              subtitle: Text(
+                'A web page cannot write to a folder. Each PDF is a '
+                'download, and the browser decides where it goes.',
+              ),
             ),
+          )
+        else ...<Widget>[
+          _SaveLocationCard(
+            location: _location,
+            isPhone: _isPhone,
+            onChangeFolder: _pickFolder,
+            onUseDefaultFolder: _location.folder == null
+                ? null
+                : _useDefaultFolder,
+            onAskEveryTime: (bool value) =>
+                _setLocation(_location.copyWith(askEveryTime: value)),
+          ),
+          const SizedBox(height: 12),
+          _Hint(
+            _isPhone
+                ? 'Android only lets an app write into its own folder '
+                      'in Downloads without asking. Turn on "Ask each '
+                      'time" to put a PDF somewhere else.'
+                : 'Turning this off keeps PDFs in the folder above, so '
+                      'one tap is enough to save.',
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildExperimental() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        const _SectionTitle('Experimental'),
+        Card(
+          child: SwitchListTile(
+            value: _videoEnabled,
+            onChanged: _setVideoEnabled,
+            secondary: const Icon(Icons.movie_outlined),
+            title: const Text('Add video'),
+            subtitle: Text(
+              _videoEnabled
+                  ? 'The Add video button is shown. Dropped videos also '
+                        'become pages.'
+                  : 'Off. The Add video button is hidden. Turn it on to make '
+                        'PDF pages from video frames.',
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const _Hint(
+          'Testing feature. Videos are read with ffmpeg on a computer, and '
+          'with the system media reader on Android. A browser must support the '
+          'video format.',
+        ),
+      ],
     );
   }
 }

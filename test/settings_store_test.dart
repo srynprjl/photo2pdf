@@ -93,9 +93,19 @@ void main() {
     expect(await SettingsStore.instance.loadPhotoSource(), PhotoSource.files);
   });
 
+  test('add video starts off and can be turned on', () async {
+    expect(await SettingsStore.instance.loadVideoEnabled(), isFalse);
+
+    await SettingsStore.instance.saveVideoEnabled(true);
+    expect(await SettingsStore.instance.loadVideoEnabled(), isTrue);
+
+    await SettingsStore.instance.saveVideoEnabled(false);
+    expect(await SettingsStore.instance.loadVideoEnabled(), isFalse);
+  });
+
   test('starts with the default save location', () async {
-    final SaveLocation location =
-        await SettingsStore.instance.loadSaveLocation();
+    final SaveLocation location = await SettingsStore.instance
+        .loadSaveLocation();
 
     expect(location.folder, isNull);
     expect(location.askEveryTime, isFalse);
@@ -106,8 +116,8 @@ void main() {
       const SaveLocation(folder: '/home/me/Documents/PDFs'),
     );
 
-    final SaveLocation location =
-        await SettingsStore.instance.loadSaveLocation();
+    final SaveLocation location = await SettingsStore.instance
+        .loadSaveLocation();
 
     expect(location.folder, '/home/me/Documents/PDFs');
     expect(location.askEveryTime, isFalse);
@@ -121,8 +131,8 @@ void main() {
       const SaveLocation(askEveryTime: true),
     );
 
-    final SaveLocation location =
-        await SettingsStore.instance.loadSaveLocation();
+    final SaveLocation location = await SettingsStore.instance
+        .loadSaveLocation();
 
     expect(location.folder, isNull);
     expect(location.askEveryTime, isTrue);

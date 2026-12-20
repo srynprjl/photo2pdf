@@ -33,6 +33,35 @@ void main() {
     );
   });
 
+  test('a crop turns clockwise with its page', () {
+    const CropRect crop = CropRect(
+      left: 0.1,
+      top: 0.2,
+      right: 0.6,
+      bottom: 0.9,
+    );
+    final CropRect turned = crop.rotatedClockwise();
+    expect(turned.left, closeTo(0.1, 1e-9));
+    expect(turned.top, closeTo(0.1, 1e-9));
+    expect(turned.right, closeTo(0.8, 1e-9));
+    expect(turned.bottom, closeTo(0.6, 1e-9));
+    expect(CropRect.full.rotatedClockwise(), CropRect.full);
+  });
+
+  test('copyWith keeps the page and changes only what was asked', () {
+    const EditedPageRef ref = EditedPageRef(documentId: 0, pageNumber: 2);
+    final EditedPageRef next = ref.copyWith(
+      quarterTurns: 1,
+      crop: const CropRect(left: 0, top: 0, right: 0.5, bottom: 0.5),
+    );
+    expect(next.documentId, 0);
+    expect(next.pageNumber, 2);
+    expect(next.quarterTurns, 1);
+    expect(next.isTurned, isTrue);
+    expect(next.isEdited, isTrue);
+    expect(ref.isEdited, isFalse);
+  });
+
   test('moving back to the end and out of range is safe', () {
     final List<EditedPageRef> moved = moveEditedPage(merged, 4, 0);
     expect(moved.first.pageNumber, 2);

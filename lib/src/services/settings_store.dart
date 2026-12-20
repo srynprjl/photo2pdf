@@ -54,6 +54,7 @@ class SettingsStore {
   static const String _askSaveKey = 'askWhereToSave';
   static const String _dismissedUpdateKey = 'dismissedUpdate';
   static const String _pageSaveModeKey = 'pageSaveMode';
+  static const String _videoEnabledKey = 'addVideoEnabled';
 
   /// Names stored on disk can outlive an enum, so an unknown one falls back to
   /// the default instead of throwing.
@@ -134,6 +135,25 @@ class SettingsStore {
       await prefs.setString(_photoSourceKey, source.name);
     } on Exception {
       // Best effort: the gallery stays the fallback for this session.
+    }
+  }
+
+  /// Whether video-to-pages is offered. Off by default: it is experimental.
+  Future<bool> loadVideoEnabled() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_videoEnabledKey) ?? false;
+    } on Exception {
+      return false;
+    }
+  }
+
+  Future<void> saveVideoEnabled(bool enabled) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_videoEnabledKey, enabled);
+    } on Exception {
+      // Best effort: the current session keeps the choice it was given.
     }
   }
 
